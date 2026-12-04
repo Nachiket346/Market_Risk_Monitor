@@ -2,7 +2,10 @@
 import plotly.graph_objects as go
 import streamlit as st
 
-from risk.data import load_config, get_prices, simple_returns, find_outliers
+from risk.data import (
+    load_config, get_live_prices, load_snapshot, save_snapshot,
+    simple_returns, find_outliers, DataUnavailable,
+)
 from risk.var_es import (
     portfolio_returns, historical_var, historical_es, ewma_var_es,
     ewma_vol, rolling_historical_var, ewma_var_series,
@@ -20,23 +23,50 @@ REGIME_ICON = {"Calm": "🔵 Calm", "Normal": "🟢 Normal", "Elevated": "🟠 E
 
 
 @st.cache_data(ttl=3600, show_spinner="Downloading prices...")
-def load_returns():
+def _live_prices():
     cfg = load_config()
-    prices = get_prices(cfg)
-    return cfg, simple_returns(prices)
+    prices = get_live_prices(cfg)      # raises DataUnavailable on failure, so failures are not cached
+    save_snapshot(prices)
+    return cfg, prices
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def load_prices():
+    """Live prices if possible, otherwise the saved snapshot. A failure is retried after 5 minutes."""
+    cfg = load_config()
+    try:
+        _, prices = _live_prices()
+        return {"cfg": cfg, "prices": prices, "source": "live", "note": None}
+    except DataUnavailable as exc:
+        return {"cfg": cfg, "prices": load_snapshot(cfg), "source": "snapshot", "note": str(exc)}
 
 
 st.title("Market Risk Monitor")
 
 try:
-    cfg, rets = load_returns()
+    loaded = load_prices()
 except Exception as exc:
     st.error(f"Could not load data: {exc}")
     st.stop()
 
-if len(rets) < 120:
-    st.error("Not enough price history to compute risk. Check tickers and internet connection.")
+cfg = loaded["cfg"]
+if loaded["prices"] is None:
+    st.error(
+        f"Live price data is unavailable ({loaded['note']}) and no saved snapshot was found. "
+        "Please try again in a few minutes."
+    )
     st.stop()
+
+rets = simple_returns(loaded["prices"])
+if len(rets) < 120:
+    st.error("Not enough price history to compute risk.")
+    st.stop()
+
+if loaded["source"] == "snapshot":
+    st.warning(
+        f"Live data is unavailable ({loaded['note']}). "
+        f"Showing saved prices up to {rets.index[-1].date()}."
+    )
 
 base = cfg["base_currency"]
 lam = cfg["ewma_lambda"]
@@ -73,7 +103,8 @@ def money(frac):
 
 
 st.caption(
-    f"Data as of {port.index[-1].date()}  |  base currency {base}  |  "
+    f"Data as of {port.index[-1].date()}  |  Source: "
+    f"{'live (Yahoo Finance)' if loaded['source'] == 'live' else 'saved snapshot'}  |  base currency {base}  |  "
     f"1-day horizon, {conf:.0%} confidence"
 )
 

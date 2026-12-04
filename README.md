@@ -53,6 +53,7 @@ risk from 12.5% of capital. _These figures change with the data._
 - Weights are target weights, so no position drift is modelled.
 - Contribution analysis is parametric, so its total differs from historical VaR.
 - Equity only. No options, fixed income or credit risk.
+- If Yahoo Finance is unavailable, the app falls back to a saved price file and says so on the page.
 
 ## Run it locally
 
